@@ -26,11 +26,3 @@ def check_quality(img):
         "ok": len(issues) == 0,
         "issues": issues,
     }
-
-
-if __name__ == "__main__":
-    img = cv2.imread("photo.jpg")
-    if img is None:
-        print("couldn't load the sample.jpg")
-    else:
-        print(check_quality(img))
