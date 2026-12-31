@@ -45,12 +45,13 @@ def apply_sharpen(img):
 
 
 def rotate_image(img, angle):
-    if angle == 0:
-        return img
-    h, w = img.shape[:2]
-    center = (w // 2, h // 2)
-    M = cv2.getRotationMatrix2D(center, angle, 1.0)
-    return cv2.warpAffine(img, M, (w, h))
+    if angle == 90:
+        return cv2.rotate(img, cv2.ROTATE_90_CLOCKWISE)
+    elif angle == 180:
+        return cv2.rotate(img, cv2.ROTATE_180)
+    elif angle == 270:
+        return cv2.rotate(img, cv2.ROTATE_90_COUNTERCLOCKWISE)
+    return img
 
 
 def process_image(img, rotation, flip, brightness, contrast, sharpen, mode, bw_block, bw_c):
@@ -75,7 +76,6 @@ def main():
     st.set_page_config(page_title="Smart Document Scanner", layout="wide")
     st.title("Smart Document Scanner")
 
-    st.sidebar.header("Controls")
     mode = st.sidebar.selectbox(
         "Enhancement Mode",
         ["Magic Color", "Black & White", "Grayscale", "Original"],
@@ -91,28 +91,48 @@ def main():
     brightness = st.sidebar.slider("Brightness", -100, 100, 0)
     contrast = st.sidebar.slider("Contrast", -100, 100, 0)
     sharpen = st.sidebar.checkbox("Sharpen Text")
+    use_fallback = st.sidebar.checkbox("Use full image if edges not found", value=True)
     show_debug = st.sidebar.checkbox("Show debug_edged.jpg")
 
-    uploaded_file = st.file_uploader("Upload a document image", type=["jpg", "jpeg", "png"])
-    if uploaded_file is not None:
-        file_bytes = np.asarray(bytearray(uploaded_file.read()), dtype=np.uint8)
-        orig_img = cv2.imdecode(file_bytes, cv2.IMREAD_COLOR)
+    uploaded_files = st.file_uploader(
+        "Upload Document Image(s)",
+        type=["jpg", "jpeg", "png"],
+        accept_multiple_files=True,
+    )
 
-        quality_info = check_quality(orig_img)
-        st.subheader("Image Quality")
-        st.write(quality_info)
+    if uploaded_files:
+        pdf_pages = []
 
-        scanned = scan_document(orig_img)
-        col1, col2 = st.columns(2)
-        with col1:
-            st.subheader("Original")
-            st.image(cv2.cvtColor(orig_img, cv2.COLOR_BGR2RGB), use_container_width=True)
+        for idx, uploaded_file in enumerate(uploaded_files, start=1):
+            st.markdown(f"### Page {idx}: {uploaded_file.name}")
+            file_bytes = np.asarray(bytearray(uploaded_file.read()), dtype=np.uint8)
+            orig_img = cv2.imdecode(file_bytes, cv2.IMREAD_COLOR)
 
-        with col2:
-            st.subheader("Scanned Output")
-            if scanned is None:
-                st.error("No document contour found. Try an image with clearer edges.")
-            else:
+            if orig_img is None:
+                st.error(f"Could not decode {uploaded_file.name}.")
+                continue
+
+            quality_info = check_quality(orig_img)
+            with st.expander(f"Image Quality — Page {idx}"):
+                st.write(quality_info)
+
+            scanned = scan_document(orig_img)
+            col1, col2 = st.columns(2)
+
+            with col1:
+                st.subheader("Original")
+                st.image(cv2.cvtColor(orig_img, cv2.COLOR_BGR2RGB), use_container_width=True)
+
+            with col2:
+                st.subheader("Scanned Output")
+                if scanned is None:
+                    if use_fallback:
+                        st.warning("No clear edges found. Using the full image instead.")
+                        scanned = orig_img
+                    else:
+                        st.error("No document contour found. Try an image with clearer edges.")
+                        continue
+
                 result = process_image(
                     scanned, rotation, flip, brightness, contrast, sharpen, mode, bw_block, bw_c
                 )
@@ -120,26 +140,36 @@ def main():
                     rgb_result = cv2.cvtColor(result, cv2.COLOR_BGR2RGB)
                 else:
                     rgb_result = result
+
                 st.image(rgb_result, use_container_width=True)
 
                 ok, buf = cv2.imencode(".png", result)
                 if ok:
                     st.download_button(
-                        label="Download PNG",
+                        label=f"Download Page {idx} (PNG)",
                         data=buf.tobytes(),
-                        file_name="scanned_document.png",
+                        file_name=f"scanned_page_{idx}.png",
                         mime="image/png",
+                        key=f"png_btn_{idx}",
                     )
 
-                pil_img = Image.fromarray(rgb_result)
-                pdf_buf = io.BytesIO()
-                pil_img.save(pdf_buf, format="PDF")
-                st.download_button(
-                    label="Download PDF",
-                    data=pdf_buf.getvalue(),
-                    file_name="scanned_document.pdf",
-                    mime="application/pdf",
-                )
+                pil_img = Image.fromarray(rgb_result).convert("RGB")
+                pdf_pages.append(pil_img)
+
+        if pdf_pages:
+            pdf_buf = io.BytesIO()
+            pdf_pages[0].save(
+                pdf_buf,
+                format="PDF",
+                save_all=True,
+                append_images=pdf_pages[1:],
+            )
+            st.download_button(
+                label=f"Download All ({len(pdf_pages)} page{'s' if len(pdf_pages) > 1 else ''}) as PDF",
+                data=pdf_buf.getvalue(),
+                file_name="scanned_document.pdf",
+                mime="application/pdf",
+            )
 
         if show_debug and os.path.exists("debug_edged.jpg"):
             st.subheader("Debug Edges")
